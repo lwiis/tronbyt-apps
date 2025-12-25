@@ -35,8 +35,11 @@ load("math.star", "math")
 load("render.star", "render")
 load("schema.star", "schema")
 load("time.star", "time")
+load("weekdays.star", "weekday_label")  # for day of week localization (uses only first part of locale, e.g. "en" from "en-us")
 
-ACCUWEATHER_FORECAST_URL = "http://dataservice.accuweather.com/forecasts/v1/daily/5day/{location_key}?apikey={api_key}&details=true"
+DEBUG = False
+
+ACCUWEATHER_FORECAST_URL = "http://dataservice.accuweather.com/forecasts/v1/daily/5day/{location_key}?apikey={api_key}&language={locale}&details=true"
 
 # weather icons borrowed from stock Tidbyt Weather app
 WEATHER_ICONS = {
@@ -69,6 +72,7 @@ WIND_ICONS = {
     "W": WIND_W_WIND_W_ASSET.readall(),
 }
 
+# TODO the API takes a metric parameter, could use that to avoid conversion here
 def get_temp(f_temp, display_celsius):
     if display_celsius:
         return int(math.round((f_temp - 32) / 1.8))
@@ -87,6 +91,7 @@ def main(config):
     api_key = config.get("apiKey", None)
     location_key = config.get("locationKey", None)
     temp_units = config.get("tempUnits", "F")
+    locale = config.get("locale", "en-us")
 
     display_sample = not (api_key and location_key)
     display_celsius = (temp_units == "C")
@@ -99,17 +104,26 @@ def main(config):
         result_forecasts.append(get_result_forecast("Tue", 66, 74, 12, "NE", display_celsius))
         result_forecasts.append(get_result_forecast("Wed", 68, 78, 15, "E", display_celsius))
     else:
-        resp = http.get(ACCUWEATHER_FORECAST_URL.format(location_key = location_key, api_key = api_key), ttl_seconds = 3600)
+        resp = http.get(ACCUWEATHER_FORECAST_URL.format(location_key = location_key, api_key = api_key, locale = locale), ttl_seconds = 3600)
         if resp.status_code != 200:
             fail("AccuWeather forecast request failed with status", resp.status_code)
 
         resp_json = resp.json()
 
+        if DEBUG:
+            print("AccuWeather forecast response:", resp_json)
+
         raw_forecasts = resp_json["DailyForecasts"]
 
         for raw_forecast in raw_forecasts[:3]:
+            if DEBUG:
+                print("Raw forecast date:", raw_forecast["Date"])
+                print("Raw forecast date:", time.parse_time(raw_forecast["Date"]).format("Mon").upper())
+                print("Raw forecast weekday:", weekday_label(time.parse_time(raw_forecast["Date"]), locale))
+
             result_forecasts.append(get_result_forecast(
-                time.parse_time(raw_forecast["Date"]).format("Mon").upper(),
+                # time.parse_time(raw_forecast["Date"]).format("Mon").upper(),
+                weekday_label(time.parse_time(raw_forecast["Date"]), locale),
                 int(raw_forecast["Temperature"]["Minimum"]["Value"]),
                 int(raw_forecast["Temperature"]["Maximum"]["Value"]),
                 int(raw_forecast["Day"]["Icon"]),
@@ -237,6 +251,16 @@ def get_schema():
             value = "C",
         ),
     ]
+    localeOptions = [
+        schema.Option(
+            display = "English (US)",
+            value = "en-us",
+        ),
+        schema.Option(
+            display = "Portuguese (Portugal)",
+            value = "pt-pt",
+        ),
+    ]
     return schema.Schema(
         version = "1",
         fields = [
@@ -263,6 +287,14 @@ def get_schema():
                 icon = "gear",
                 default = tempUnitsOptions[0].value,
                 options = tempUnitsOptions,
+            ),
+            schema.Dropdown(
+                id = "locale",
+                name = "Locale",
+                desc = "Locale for day of week display",
+                icon = "locationDot",
+                default = "en-us",
+                options = localeOptions,
             ),
         ],
     )
